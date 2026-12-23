@@ -450,6 +450,60 @@ export function getInitials(name: string): string {
     .join("");
 }
 
+export function formatCountdown(totalSeconds: number): string {
+  const neg = totalSeconds < 0;
+  const abs = Math.abs(Math.floor(totalSeconds));
+  const hrs = Math.floor(abs / 3600);
+  const mins = Math.floor((abs % 3600) / 60);
+  const secs = abs % 60;
+  const body =
+    hrs > 0
+      ? `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
+      : `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  return neg ? `-${body}` : body;
+}
+
+export function shortPaymentMode(method?: string): string {
+  if (!method) return "—";
+  switch (method) {
+    case "Debit/Credit Card":
+      return "Card";
+    case "Online Payment Gateway":
+      return "UPI / Online";
+    case "Bank Transfer":
+      return "Bank";
+    default:
+      return method;
+  }
+}
+
+export function playSpaChime(): void {
+  if (typeof window === "undefined") return;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [528, 660, 792]; // calm harmonic chime
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + i * 0.22;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 1.4);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 1.45);
+    });
+  } catch {
+    // Ignore autoplay restriction errors silently
+  }
+}
+
 export function statusBadgeClass(status: string): string {
   switch (status) {
     case "Confirmed":

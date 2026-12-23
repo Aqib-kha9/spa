@@ -25,11 +25,14 @@ import {
   CheckCheck,
   ArrowRight,
   Flower2,
+  Timer,
+  TrendingUp,
 } from "lucide-react";
 import { useSpa } from "@/context/SpaContext";
 import type { ModuleKey } from "@/types";
 import { cn, formatDateTime } from "@/lib/utils";
 import { Avatar } from "@/components/ui/Primitives";
+import { ActiveTimerDock } from "@/components/appointments/ActiveTimerDock";
 
 interface NavGroup {
   label: string;
@@ -64,6 +67,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: "Finance & Insights",
     items: [
+      { href: "/admin/sales", label: "Sales & Collections", icon: TrendingUp, module: "billing" },
       { href: "/admin/billing", label: "Billing & Payments", icon: ReceiptIndianRupee, module: "billing" },
       { href: "/admin/expenses", label: "Expenses", icon: Wallet, module: "expenses" },
       { href: "/admin/reports", label: "Reports & Worksheets", icon: BarChart3, module: "reports" },
@@ -104,12 +108,29 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     [state.notifications]
   );
 
+  const activeTimerCount = useMemo(
+    () =>
+      state.appointments.filter(
+        (a) =>
+          a.sessionTimerStatus === "running" ||
+          a.sessionTimerStatus === "paused" ||
+          a.sessionTimerStatus === "overdue"
+      ).length,
+    [state.appointments]
+  );
+
+  const overdueTimerCount = useMemo(
+    () => state.appointments.filter((a) => a.sessionTimerStatus === "overdue").length,
+    [state.appointments]
+  );
+
   const pageTitle = useMemo(() => {
     if (pathname === "/admin") return "Welcome to Dashboard";
     if (pathname.startsWith("/admin/customers")) return "Customer Management";
     if (pathname.startsWith("/admin/services")) return "Services & Packages";
     if (pathname.startsWith("/admin/appointments")) return "Appointments & Booking";
     if (pathname.startsWith("/admin/memberships")) return "Membership Management";
+    if (pathname.startsWith("/admin/sales")) return "Sales & Collections";
     if (pathname.startsWith("/admin/billing")) return "Payment & Billing";
     if (pathname.startsWith("/admin/staff")) return "Staff & Therapists";
     if (pathname.startsWith("/admin/notifications")) return "Notifications & Reminders";
@@ -163,7 +184,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
           {!collapsed && (
             <div className="min-w-0">
-              <div className="font-bold text-[14px] tracking-tight text-[#171412] truncate leading-tight">
+              <div className="font-bold text-[12.5px] tracking-tight text-[#171412] leading-tight whitespace-nowrap">
                 {state.settings.businessName}
               </div>
               <div className="text-[10px] font-medium text-[#9a9086] tracking-wide uppercase">
@@ -289,7 +310,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <aside
         className={cn(
           "hidden lg:block shrink-0 transition-all duration-200 sticky top-0 h-screen",
-          collapsed ? "w-[74px]" : "w-[252px]"
+          collapsed ? "w-[74px]" : "w-[268px]"
         )}
       >
         {SidebarContent}
@@ -327,7 +348,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
             <div className="flex items-center gap-3">
               {/* Global Search */}
-              <div className="relative hidden md:block w-64 xl:w-80">
+              <div className="relative hidden md:block w-52 xl:w-72">
                 <Search className="w-4 h-4 text-[#9a9086] absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -366,6 +387,24 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                   </div>
                 )}
               </div>
+
+              {/* Active Room Timer Pill */}
+              {activeTimerCount > 0 && (
+                <Link
+                  href="/admin"
+                  className={cn(
+                    "hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold border transition whitespace-nowrap",
+                    overdueTimerCount > 0
+                      ? "bg-[#fdecee] border-[#f7d0d7] text-[#d4556b] animate-pulse"
+                      : "bg-[#fdf4e8] border-[#f2dfc0] text-[#b87a28]"
+                  )}
+                >
+                  <Timer className="w-3.5 h-3.5" />
+                  {overdueTimerCount > 0
+                    ? `${overdueTimerCount} Time Up`
+                    : `${activeTimerCount} Active`}
+                </Link>
+              )}
 
               {/* Paired Icon Pill (Bell + Settings) matching screenshot */}
               <div className="flex items-center bg-[#f8f6f2] border border-[#ebe5dc] rounded-full p-1">
@@ -507,8 +546,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </header>
 
         {/* Main Content */}
-        <main className="flex-1 px-4 lg:px-7 pb-10 pt-1">{children}</main>
+        <main className="flex-1 px-4 lg:px-7 pb-24 pt-1">{children}</main>
       </div>
+      <ActiveTimerDock />
     </div>
   );
 }

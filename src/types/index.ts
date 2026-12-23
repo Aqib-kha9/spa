@@ -181,6 +181,12 @@ export interface StaffMember {
   bio: string;
 }
 
+export type PlanTier = "Classic" | "Premium" | "Exotic";
+
+export type MembershipProvideType = "sitting" | "wallet";
+
+export type SessionTimerStatus = "idle" | "running" | "paused" | "overdue" | "completed";
+
 export interface Appointment {
   id: string;
   reference: string;
@@ -196,9 +202,17 @@ export interface Appointment {
   status: AppointmentStatus;
   totalAmount: number;
   advancePaid: number;
+  paymentMode?: PaymentMethod;
   membershipId?: string;
   notes?: string;
   cancelReason?: string;
+  roomLabel?: string;
+  sessionTimerStartedAt?: string;
+  sessionTimerEndsAt?: string;
+  sessionTimerDurationSec?: number;
+  sessionTimerPausedRemainingSec?: number;
+  sessionTimerStatus?: SessionTimerStatus;
+  sessionTimerNotified?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -206,10 +220,13 @@ export interface Appointment {
 export interface MembershipPlan {
   id: string;
   name: string;
+  tier: PlanTier;
+  provideType: MembershipProvideType;
   description: string;
   validity: MembershipValidity;
   durationDays: number;
   price: number;
+  walletCreditAmount?: number;
   includedServiceIds: string[];
   benefits: string[];
   usageLimit: number | null; // null = unlimited
@@ -244,9 +261,11 @@ export interface MembershipUsageRecord {
 
 export interface CustomerMembership {
   id: string;
-  membershipCode: string; // unique e.g. MEM-2026-1001
+  membershipCode: string; // unique e.g. MM-2026-1001
   customerId: string;
   planId: string;
+  tier: PlanTier;
+  provideType: MembershipProvideType;
   purchaseDate: string; // YYYY-MM-DD
   startDate: string; // YYYY-MM-DD
   expiryDate: string; // YYYY-MM-DD
@@ -254,6 +273,8 @@ export interface CustomerMembership {
   pricePaid: number;
   sessionsTotal: number | null;
   sessionsUsed: number;
+  walletTotal?: number;
+  walletBalance?: number;
   paymentMethod: PaymentMethod;
   notes?: string;
   renewalHistory: MembershipRenewalRecord[];

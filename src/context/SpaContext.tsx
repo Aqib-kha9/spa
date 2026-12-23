@@ -16,6 +16,7 @@ import type {
   ExpenseCategory,
   Invoice,
   MembershipPlan,
+  MembershipProvideType,
   ModuleKey,
   NotificationCategory,
   NotificationChannel,
@@ -23,6 +24,7 @@ import type {
   PaymentMethod,
   PaymentTransaction,
   PermissionSet,
+  PlanTier,
   PromoCode,
   RefundRecord,
   Role,
@@ -39,15 +41,17 @@ import {
   calculateInvoiceTotals,
   checkAppointmentConflict,
   daysUntilExpiry,
+  playSpaChime,
   todayISO,
   uid,
 } from "@/lib/utils";
 
-const STORAGE_KEY = "softuition_spa_state_v1";
+const STORAGE_KEY = "softuition_spa_state_v2";
 
 interface SpaContextValue {
   state: SpaState;
   hydrated: boolean;
+  nowMs: number;
   activeUser: AppUser;
   activeRole: Role;
   can: (module: ModuleKey, action: keyof PermissionSet) => boolean;
@@ -87,6 +91,11 @@ interface SpaContextValue {
   updateAppointment: (id: string, patch: Partial<Appointment>) => { ok: boolean; error?: string };
   updateAppointmentStatus: (id: string, status: AppointmentStatus, cancelReason?: string, createRefund?: boolean) => void;
   deleteAppointment: (id: string) => void;
+  startSessionTimer: (id: string, durationSeconds: number, roomLabel?: string) => void;
+  pauseSessionTimer: (id: string) => void;
+  resumeSessionTimer: (id: string) => void;
+  extendSessionTimer: (id: string, extraSeconds: number) => void;
+  stopSessionTimer: (id: string, markCompleted?: boolean) => void;
 
   // Memberships (Module 5)
   addMembershipPlan: (data: Omit<MembershipPlan, "id">) => void;
@@ -98,6 +107,11 @@ interface SpaContextValue {
     startDate: string;
     paymentMethod: PaymentMethod;
     pricePaid: number;
+    membershipCode?: string;
+    tier?: PlanTier;
+    provideType?: MembershipProvideType;
+    sessionsTotal?: number | null;
+    walletTotal?: number;
     notes?: string;
   }) => CustomerMembership;
   renewMembership: (
@@ -196,6 +210,7 @@ const SpaContext = createContext<SpaContextValue | null>(null);
 export function SpaProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<SpaState>(() => createSeedState());
   const [hydrated, setHydrated] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Hydrate from localStorage on client mount
   useEffect(() => {
@@ -500,6 +515,7 @@ export function SpaProvider({ children }: { children: React.ReactNode }) {
         ...data,
         id: uid("apt"),
         reference: `BK-2026-${seq}`,
+        paymentMode: data.paymentMode ?? options?.advanceMethod,
         membershipId: options?.useMembershipId ?? data.membershipId,
         createdAt: now,
         updatedAt: now,
@@ -516,9 +532,12 @@ export function SpaProvider({ children }: { children: React.ReactNode }) {
         const nextTxns = [...prev.transactions];
         const nextMemberships = prev.customerMemberships.map((m) => {
           if (options?.useMembershipId && m.id === options.useMembershipId) {
+            const isWallet = m.provideType === "wallet";
+            const debitAmount = isWallet ? data.totalAmount : 0;
             return {
               ...m,
               sessionsUsed: m.sessionsUsed + 1,
+              walletBalance: isWallet ? Math.max(0, (m.walletBalance ?? m.walletTotal ?? 0) - debitAmount) : m.walletBalance,
               usageHistory: [
                 {
                   id: uid("mu"),
@@ -529,7 +548,9 @@ export function SpaProvider({ children }: { children: React.ReactNode }) {
                   usedAt: data.date,
                   sessionsUsed: 1,
                   staffId: data.staffId,
-                  notes: `Auto-redeemed with booking ${apt.reference}`,
+                  notes: isWallet
+                    ? `Wallet debited ₹${debitAmount} with booking ${apt.reference}`
+                    : `Auto-redeemed sitting with booking ${apt.reference}`,
                 },
                 ...m.usageHistory,
               ],
@@ -775,6 +796,239 @@ export function SpaProvider({ children }: { children: React.ReactNode }) {
     });
   }, [commit, makeLog]);
 
+  // --- GLOBAL LIVE SESSION TIMER ENGINE ---
+  const startSessionTimer = useCallback(
+    (id: string, durationSeconds: number, roomLabel?: string) => {
+      const now = Date.now();
+      const ends = now + Math.max(5, durationSeconds) * 1000;
+      commit((prev) => {
+        const apt = prev.appointments.find((a) => a.id === id);
+        if (!apt) return prev;
+        const cust = prev.customers.find((c) => c.id === apt.customerId);
+        return {
+          ...prev,
+          appointments: prev.appointments.map((a) =>
+            a.id === id
+              ? {
+                  ...a,
+                  status: "In Progress" as AppointmentStatus,
+                  roomLabel: roomLabel ?? a.roomLabel ?? "Room 1",
+                  sessionTimerStartedAt: new Date(now).toISOString(),
+                  sessionTimerEndsAt: new Date(ends).toISOString(),
+                  sessionTimerDurationSec: Math.max(5, durationSeconds),
+                  sessionTimerPausedRemainingSec: undefined,
+                  sessionTimerStatus: "running",
+                  sessionTimerNotified: false,
+                  updatedAt: new Date(now).toISOString(),
+                }
+              : a
+          ),
+          activityLogs: [
+            makeLog(
+              "appointments",
+              "Timer Started",
+              `Started ${Math.round(durationSeconds / 60 * 10) / 10} min session timer for ${cust?.name ?? "Guest"} (${apt.reference}).`
+            ),
+            ...prev.activityLogs,
+          ].slice(0, 120),
+        };
+      });
+      setNowMs(now);
+    },
+    [commit, makeLog]
+  );
+
+  const pauseSessionTimer = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      commit((prev) => ({
+        ...prev,
+        appointments: prev.appointments.map((a) => {
+          if (a.id !== id || a.sessionTimerStatus !== "running" || !a.sessionTimerEndsAt) return a;
+          const remaining = Math.max(0, Math.ceil((Date.parse(a.sessionTimerEndsAt) - now) / 1000));
+          return {
+            ...a,
+            sessionTimerStatus: "paused",
+            sessionTimerPausedRemainingSec: remaining,
+            updatedAt: new Date(now).toISOString(),
+          };
+        }),
+      }));
+    },
+    [commit]
+  );
+
+  const resumeSessionTimer = useCallback(
+    (id: string) => {
+      const now = Date.now();
+      commit((prev) => ({
+        ...prev,
+        appointments: prev.appointments.map((a) => {
+          if (a.id !== id || a.sessionTimerStatus !== "paused") return a;
+          const rem = Math.max(1, a.sessionTimerPausedRemainingSec ?? 60);
+          return {
+            ...a,
+            sessionTimerStatus: "running",
+            sessionTimerEndsAt: new Date(now + rem * 1000).toISOString(),
+            sessionTimerPausedRemainingSec: undefined,
+            sessionTimerNotified: false,
+            updatedAt: new Date(now).toISOString(),
+          };
+        }),
+      }));
+      setNowMs(now);
+    },
+    [commit]
+  );
+
+  const extendSessionTimer = useCallback(
+    (id: string, extraSeconds: number) => {
+      const now = Date.now();
+      commit((prev) => ({
+        ...prev,
+        appointments: prev.appointments.map((a) => {
+          if (a.id !== id) return a;
+          if (a.sessionTimerStatus === "paused") {
+            return {
+              ...a,
+              sessionTimerPausedRemainingSec: (a.sessionTimerPausedRemainingSec ?? 0) + extraSeconds,
+              sessionTimerDurationSec: (a.sessionTimerDurationSec ?? 0) + extraSeconds,
+            };
+          }
+          const baseEnd = a.sessionTimerEndsAt && Date.parse(a.sessionTimerEndsAt) > now ? Date.parse(a.sessionTimerEndsAt) : now;
+          return {
+            ...a,
+            sessionTimerEndsAt: new Date(baseEnd + extraSeconds * 1000).toISOString(),
+            sessionTimerDurationSec: (a.sessionTimerDurationSec ?? 0) + extraSeconds,
+            sessionTimerStatus: "running",
+            sessionTimerNotified: false,
+            updatedAt: new Date(now).toISOString(),
+          };
+        }),
+      }));
+      setNowMs(now);
+    },
+    [commit]
+  );
+
+  const stopSessionTimer = useCallback(
+    (id: string, markCompleted = true) => {
+      const now = new Date().toISOString();
+      commit((prev) => {
+        const apt = prev.appointments.find((a) => a.id === id);
+        if (!apt) return prev;
+        const nextCustomers = markCompleted
+          ? prev.customers.map((c) =>
+              c.id === apt.customerId
+                ? {
+                    ...c,
+                    lastVisit: apt.date,
+                    loyaltyPoints: c.loyaltyPoints + Math.round(apt.totalAmount / 50),
+                    status: "Active" as const,
+                  }
+                : c
+            )
+          : prev.customers;
+        return {
+          ...prev,
+          customers: nextCustomers,
+          appointments: prev.appointments.map((a) =>
+            a.id === id
+              ? {
+                  ...a,
+                  status: markCompleted ? "Completed" : a.status,
+                  sessionTimerStatus: "completed",
+                  sessionTimerEndsAt: undefined,
+                  sessionTimerPausedRemainingSec: undefined,
+                  updatedAt: now,
+                }
+              : a
+          ),
+          activityLogs: [
+            makeLog("appointments", markCompleted ? "Session Completed" : "Timer Stopped", `Ended session timer for ${apt.reference}.`),
+            ...prev.activityLogs,
+          ].slice(0, 120),
+        };
+      });
+    },
+    [commit, makeLog]
+  );
+
+  // Tick every second only when there is a running timer
+  const hasRunningTimer = useMemo(
+    () => state.appointments.some((a) => a.sessionTimerStatus === "running"),
+    [state.appointments]
+  );
+
+  useEffect(() => {
+    if (!hydrated || !hasRunningTimer) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [hydrated, hasRunningTimer]);
+
+  // Automatically trigger notification + chime + toast when any timer reaches 00:00
+  useEffect(() => {
+    if (!hydrated) return;
+    const newlyExpired = state.appointments.filter(
+      (a) =>
+        a.sessionTimerStatus === "running" &&
+        a.sessionTimerEndsAt &&
+        !a.sessionTimerNotified &&
+        nowMs >= Date.parse(a.sessionTimerEndsAt)
+    );
+    if (newlyExpired.length === 0) return;
+
+    playSpaChime();
+    newlyExpired.forEach((apt) => {
+      const cust = state.customers.find((c) => c.id === apt.customerId);
+      const stf = state.staff.find((s) => s.id === apt.staffId);
+      const srvName = state.services.find((s) => s.id === apt.serviceIds[0])?.name ?? "Spa Session";
+      toast.warning(`Time Up: ${cust?.name ?? "Client"} (${apt.roomLabel ?? "Room"}) — ${srvName}`, {
+        duration: 12000,
+      });
+      void stf;
+    });
+
+    setState((prev) => {
+      const expiredIds = new Set(newlyExpired.map((x) => x.id));
+      const newNotifs: AppNotification[] = newlyExpired.map((apt) => {
+        const cust = prev.customers.find((c) => c.id === apt.customerId);
+        const stf = prev.staff.find((s) => s.id === apt.staffId);
+        const srvName = prev.services.find((s) => s.id === apt.serviceIds[0])?.name ?? "Spa Session";
+        return {
+          id: uid("ntf"),
+          category: "Appointment",
+          title: `Session Time Completed — ${cust?.name ?? "Client"}`,
+          message: `${cust?.name ?? "Client"}'s ${srvName} session with ${stf?.name ?? "Therapist"} (${apt.roomLabel ?? "Room"}) has finished. Please attend or extend the timer.`,
+          channels: ["in_system", "sms_whatsapp"],
+          targetCustomerId: apt.customerId,
+          refId: apt.id,
+          read: false,
+          createdAt: new Date().toISOString(),
+        };
+      });
+      return {
+        ...prev,
+        lastUpdated: new Date().toISOString(),
+        appointments: prev.appointments.map((a) =>
+          expiredIds.has(a.id)
+            ? { ...a, sessionTimerStatus: "overdue", sessionTimerNotified: true }
+            : a
+        ),
+        notifications: [...newNotifs, ...prev.notifications],
+        activityLogs: [
+          ...newlyExpired.map((apt) =>
+            makeLog("appointments", "Timer Ended", `Session time completed for ${apt.reference}.`)
+          ),
+          ...prev.activityLogs,
+        ].slice(0, 120),
+      };
+    });
+  }, [nowMs, hydrated, state.appointments, state.customers, state.staff, state.services, makeLog]);
+
   // --- MEMBERSHIPS ---
   const addMembershipPlan = useCallback((data: Omit<MembershipPlan, "id">) => {
     commit((prev) => ({
@@ -805,25 +1059,42 @@ export function SpaProvider({ children }: { children: React.ReactNode }) {
       startDate: string;
       paymentMethod: PaymentMethod;
       pricePaid: number;
+      membershipCode?: string;
+      tier?: PlanTier;
+      provideType?: MembershipProvideType;
+      sessionsTotal?: number | null;
+      walletTotal?: number;
       notes?: string;
     }): CustomerMembership => {
-      const plan = state.membershipPlans.find((p) => p.id === data.planId)!;
+      const plan = state.membershipPlans.find((p) => p.id === data.planId) ?? state.membershipPlans[0];
       const customer = state.customers.find((c) => c.id === data.customerId);
       const expiryDate = format(addDays(parseISO(data.startDate), plan.durationDays), "yyyy-MM-dd");
-      const code = `${state.settings.membershipIdPrefix}${1001 + state.customerMemberships.length + Math.floor(Math.random() * 10)}`;
+      const code =
+        data.membershipCode?.trim() ||
+        `${state.settings.membershipIdPrefix}${1001 + state.customerMemberships.length + Math.floor(Math.random() * 10)}`;
       const isFuture = data.startDate > todayISO();
+      const provideType: MembershipProvideType = data.provideType ?? plan.provideType ?? "sitting";
+      const tier: PlanTier = data.tier ?? plan.tier ?? "Classic";
+      const walletCredit =
+        provideType === "wallet"
+          ? data.walletTotal ?? plan.walletCreditAmount ?? data.pricePaid
+          : undefined;
       const cm: CustomerMembership = {
         id: uid("cm"),
         membershipCode: code,
         customerId: data.customerId,
-        planId: data.planId,
+        planId: plan.id,
+        tier,
+        provideType,
         purchaseDate: todayISO(),
         startDate: data.startDate,
         expiryDate,
         status: isFuture ? "Upcoming" : "Active",
         pricePaid: data.pricePaid,
-        sessionsTotal: plan.usageLimit,
+        sessionsTotal: provideType === "wallet" ? null : data.sessionsTotal !== undefined ? data.sessionsTotal : plan.usageLimit,
         sessionsUsed: 0,
+        walletTotal: walletCredit,
+        walletBalance: walletCredit,
         paymentMethod: data.paymentMethod,
         notes: data.notes,
         renewalHistory: [],
@@ -1478,6 +1749,7 @@ export function SpaProvider({ children }: { children: React.ReactNode }) {
   const value: SpaContextValue = {
     state,
     hydrated,
+    nowMs,
     activeUser,
     activeRole,
     can,
@@ -1504,6 +1776,11 @@ export function SpaProvider({ children }: { children: React.ReactNode }) {
     updateAppointment,
     updateAppointmentStatus,
     deleteAppointment,
+    startSessionTimer,
+    pauseSessionTimer,
+    resumeSessionTimer,
+    extendSessionTimer,
+    stopSessionTimer,
     addMembershipPlan,
     updateMembershipPlan,
     deleteMembershipPlan,

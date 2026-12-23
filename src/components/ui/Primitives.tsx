@@ -43,10 +43,12 @@ export function Card({
   className?: string;
   children: React.ReactNode;
 }) {
+  const hasCustomBg = className ? /\bbg-/.test(className) : false;
   return (
     <div
       className={cn(
-        "bg-white rounded-3xl border border-[#ede9e2] shadow-[0_2px_16px_rgba(22,17,13,0.03)]",
+        hasCustomBg ? "" : "bg-white",
+        "rounded-3xl border border-[#ede9e2] shadow-[0_2px_16px_rgba(22,17,13,0.03)]",
         className
       )}
     >
@@ -89,7 +91,7 @@ export function KpiCard({
         <div className="min-w-0">
           <div className="text-2xl font-bold tracking-tight text-[#171412] leading-tight truncate">{value}</div>
           <div className="text-xs font-medium text-[#6f665d] mt-1">{label}</div>
-          {sublabel && <div className="text-[11px] text-[#9a9086] mt-0.5 truncate">{sublabel}</div>}
+          {sublabel && <div className="text-[11px] text-[#9a9086] mt-0.5 leading-snug">{sublabel}</div>}
         </div>
       </div>
       {(href || onClick) && (

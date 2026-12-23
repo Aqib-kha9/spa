@@ -24,6 +24,7 @@ interface AppointmentModalProps {
     staffId?: string;
     customerId?: string;
     source?: BookingSource;
+    membershipMode?: boolean;
   };
 }
 
@@ -67,7 +68,10 @@ export function AppointmentModal({ open, onClose, editing, prefill }: Appointmen
       setNotes(editing.notes ?? "");
     } else {
       setCustomerMode("existing");
-      setCustomerId(prefill?.customerId ?? state.customers[0]?.id ?? "");
+      const defaultMem = prefill?.membershipMode
+        ? state.customerMemberships.find((m) => m.status === "Active")
+        : undefined;
+      setCustomerId(prefill?.customerId ?? defaultMem?.customerId ?? state.customers[0]?.id ?? "");
       setNewCustName("");
       setNewCustMobile("");
       setNewCustEmail("");
@@ -81,10 +85,10 @@ export function AppointmentModal({ open, onClose, editing, prefill }: Appointmen
       setStatus("Confirmed");
       setAdvancePaid(0);
       setAdvanceMethod("UPI");
-      setUseMembershipId("");
+      setUseMembershipId(defaultMem?.id ?? "");
       setNotes("");
     }
-  }, [open, editing, prefill, state.customers, state.services, state.packages, state.staff]);
+  }, [open, editing, prefill, state.customers, state.customerMemberships, state.services, state.packages, state.staff]);
 
   const activePackage = useMemo(
     () => state.packages.find((p) => p.id === selectedPackageId),

@@ -35,7 +35,7 @@ import {
   getMembershipDisplayStatus,
   todayISO,
 } from "@/lib/utils";
-import type { CustomerMembership, MembershipPlan, MembershipValidity, PaymentMethod } from "@/types";
+import type { CustomerMembership, MembershipPlan, MembershipProvideType, MembershipValidity, PaymentMethod, PlanTier } from "@/types";
 
 export default function MembershipsPage() {
   const {
@@ -69,6 +69,9 @@ export default function MembershipsPage() {
   const [planModal, setPlanModal] = useState(false);
   const [editPlan, setEditPlan] = useState<MembershipPlan | null>(null);
   const [pName, setPName] = useState("");
+  const [pTier, setPTier] = useState<PlanTier>("Classic");
+  const [pProvide, setPProvide] = useState<MembershipProvideType>("sitting");
+  const [pWalletCredit, setPWalletCredit] = useState(30000);
   const [pDesc, setPDesc] = useState("");
   const [pValidity, setPValidity] = useState<MembershipValidity>("Quarterly");
   const [pDays, setPDays] = useState(90);
@@ -126,6 +129,9 @@ export default function MembershipsPage() {
   const openAddPlan = () => {
     setEditPlan(null);
     setPName("");
+    setPTier("Classic");
+    setPProvide("sitting");
+    setPWalletCredit(30000);
     setPDesc("");
     setPValidity("Quarterly");
     setPDays(90);
@@ -141,6 +147,9 @@ export default function MembershipsPage() {
   const openEditPlan = (p: MembershipPlan) => {
     setEditPlan(p);
     setPName(p.name);
+    setPTier(p.tier ?? "Classic");
+    setPProvide(p.provideType ?? "sitting");
+    setPWalletCredit(p.walletCreditAmount ?? p.price);
     setPDesc(p.description);
     setPValidity(p.validity);
     setPDays(p.durationDays);
@@ -157,11 +166,14 @@ export default function MembershipsPage() {
     e.preventDefault();
     const payload = {
       name: pName.trim(),
+      tier: pTier,
+      provideType: pProvide,
+      walletCreditAmount: pProvide === "wallet" ? Number(pWalletCredit) : undefined,
       description: pDesc.trim(),
       validity: pValidity,
       durationDays: Number(pDays),
       price: Number(pPrice),
-      usageLimit: pLimit.trim() === "" ? null : Number(pLimit),
+      usageLimit: pProvide === "wallet" ? null : pLimit.trim() === "" ? null : Number(pLimit),
       discountPercent: Number(pDiscount),
       benefits: pBenefits.split("\n").map((b) => b.trim()).filter(Boolean),
       includedServiceIds: pServices,
@@ -253,7 +265,12 @@ export default function MembershipsPage() {
                       <div className="font-semibold text-[#171412]">{cust?.name ?? "Customer"}</div>
                       <div className="text-[11px] text-[#9a9086]">{cust?.mobile}</div>
                     </td>
-                    <td className="py-3.5 px-4 text-xs font-medium">{plan?.name}</td>
+                    <td className="py-3.5 px-4 text-xs font-medium">
+                      <div>{plan?.name}</div>
+                      <span className="text-[10px] font-bold text-[#c88a38]">
+                        {m.tier} · {m.provideType === "wallet" ? "Wallet Based" : "Sitting Based"}
+                      </span>
+                    </td>
                     <td className="py-3.5 px-4 text-xs whitespace-nowrap">
                       <div>{formatDate(m.startDate)} → {formatDate(m.expiryDate)}</div>
                       <div className={`text-[10px] font-semibold ${days < 0 ? "text-[#d4556b]" : days <= 7 ? "text-[#c88a38]" : "text-[#2e8b57]"}`}>
@@ -262,7 +279,11 @@ export default function MembershipsPage() {
                     </td>
                     <td className="py-3.5 px-4 min-w-[140px]">
                       <div className="text-xs font-semibold">
-                        {m.sessionsTotal === null ? `${m.sessionsUsed} used (Unlimited)` : `${m.sessionsUsed} / ${m.sessionsTotal} sessions`}
+                        {m.provideType === "wallet"
+                          ? `${formatCurrency(m.walletBalance ?? m.walletTotal ?? 0, sym)} / ${formatCurrency(m.walletTotal ?? 0, sym)}`
+                          : m.sessionsTotal === null
+                          ? `${m.sessionsUsed} used (Unlimited)`
+                          : `${m.sessionsUsed} / ${m.sessionsTotal} sittings`}
                       </div>
                       <div className="h-1.5 w-28 bg-[#f0ece5] rounded-full mt-1 overflow-hidden">
                         <div
@@ -498,6 +519,20 @@ export default function MembershipsPage() {
       <Modal open={planModal} onClose={() => setPlanModal(false)} title={editPlan ? "Edit Membership Plan" : "Create Membership Plan"}>
         <form onSubmit={savePlan} className="space-y-4">
           <Input label="Plan Name *" value={pName} onChange={(e) => setPName(e.target.value)} required />
+          <div className="grid grid-cols-2 gap-3">
+            <Select label="Plan Tier" value={pTier} onChange={(e) => setPTier(e.target.value as PlanTier)}>
+              <option value="Classic">Classic</option>
+              <option value="Premium">Premium</option>
+              <option value="Exotic">Exotic</option>
+            </Select>
+            <Select label="Provide Type" value={pProvide} onChange={(e) => setPProvide(e.target.value as MembershipProvideType)}>
+              <option value="sitting">Sitting Based</option>
+              <option value="wallet">Wallet Based</option>
+            </Select>
+          </div>
+          {pProvide === "wallet" && (
+            <Input label={`Wallet Credit Value (${sym})`} type="number" value={pWalletCredit} onChange={(e) => setPWalletCredit(Number(e.target.value))} />
+          )}
           <Textarea label="Description" value={pDesc} onChange={(e) => setPDesc(e.target.value)} />
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <Select
